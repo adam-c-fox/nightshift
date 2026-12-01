@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync, appendFileSync, existsSync, readFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync, appendFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { REVIEW_LENSES, lensStage, roundStage, type Ticket, type TicketResult, type SessionResult, type SessionPostmortem, type NightBudget, type RunUsage, type PrCommentWork, type ThreadReport } from "./types.js";
 import { archiveTickets, loadAllowance } from "./tickets.js";
@@ -30,6 +30,7 @@ import { postmortemMarkdown, postmortemSkipReason, runPostmortem, sessionLogData
 import { classifyChecks, regressionFindings, repoCheckCommands, runChecks, type CheckCommand, type CheckResult, type ClassifiedCheck } from "./checks.js";
 import { relatedTickets, type ProcessedTicket, type PushedBranch } from "./related.js";
 import { stackDecision, stackedContext } from "./stack.js";
+import { devEnvDir, startDevEnvToken } from "./dev-env.js";
 import { startTestDb } from "./test-db.js";
 import { localDate } from "./time.js";
 import { runtimeSettings } from "./settings.js";
@@ -312,212 +313,219 @@ async function processTicket(
     ...(commands.length > 0 ? [checksContext(commands)] : []), ...context,
   ];
 
-  const weeklyGateReason = () => weeklyGate(budgetRef, "mid-ticket");
-  const agentOptions = {
-    shouldAbort: weeklyGateReason,
-    shouldPause: () => sessionAbortReason(budgetRef.current),
-    waitForSession: async () => { await waitForSession(); weeklyGateReason(); },
-    env: agentEnv(process.env), settings: buildAgentSettings(repoConfig, ROOT, { secretFiles: projectEnvFiles() }), repo: repoConfig, instructions,
-  };
-  const baseline = dryRun ? [] : await runLoggedChecks("before the change", wt.wtPath, commands);
-  if (!dryRun) await waitForSession();
-  const result = await runAgent(
-    wt.wtPath, ticketId, ticketName, agentContext,
-    linearDesc, linearComments, linearUrl, linearState, dryRun, agentOptions, Boolean(ticket.prComments),
-  );
+  const devEnv = repoConfig.devEnv && !dryRun
+    ? await startDevEnvToken(repoConfig.devEnv.url, path.join(devEnvDir(ROOT), `${ticketId}.token`), { log })
+    : undefined;
+  try {
+    const weeklyGateReason = () => weeklyGate(budgetRef, "mid-ticket");
+    const agentOptions = {
+      shouldAbort: weeklyGateReason,
+      shouldPause: () => sessionAbortReason(budgetRef.current),
+      waitForSession: async () => { await waitForSession(); weeklyGateReason(); },
+      env: { ...agentEnv(process.env), ...devEnv?.env }, settings: buildAgentSettings(repoConfig, ROOT, { secretFiles: projectEnvFiles() }), repo: repoConfig, instructions,
+    };
+    const baseline = dryRun ? [] : await runLoggedChecks("before the change", wt.wtPath, commands);
+    if (!dryRun) await waitForSession();
+    const result = await runAgent(
+      wt.wtPath, ticketId, ticketName, agentContext,
+      linearDesc, linearComments, linearUrl, linearState, dryRun, agentOptions, Boolean(ticket.prComments),
+    );
 
-  const report = result.report;
-  const ticketResult: TicketResult = {
-    ticket,
-    issue,
-    status: (report?.status ?? "needs_review") as TicketResult["status"],
-    title: report?.title ?? "",
-    summary: report?.summary ?? (result.parseError ? `Parse error: ${result.parseError}` : "Agent produced no report."),
-    filesCreated: report?.filesCreated ?? [],
-    filesModified: report?.filesModified ?? [],
-    tests: report?.tests ?? [],
-    verifyCommands: report?.verifyCommands ?? [],
-    notes: report?.notes ?? "",
-    followups: report?.followups ?? [],
-    decisions: report?.decisions ?? [],
-    worktreePath: wt.wtPath,
-    branch: wt.branch,
-    durationSec: 0,
-    runs: dryRun ? [] : [{ stage: "implement", usage: result.usage }],
-  };
-  const recordRun = <T extends { usage?: RunUsage }>(stage: string, run: T): T => {
-    ticketResult.runs!.push({ stage, usage: run.usage });
-    return run;
-  };
-  if (existing && wt.startedFromPr) {
-    ticketResult.prId = existing.prId;
-    ticketResult.prUrl = existing.url;
-  }
-  const outcome = deriveOutcome(result);
-  ticketResult.status = outcome.status;
-  ticketResult.notes = [ticketResult.notes, ...outcome.notes].filter(Boolean).join(" | ");
-
-  let pushed: PushedBranch | undefined;
-  const reports = report?.threads ?? [];
-  if (dryRun) {
-    log(`  [dry-run] Would review the change on ${wt.branch}, then fix any issues found`);
-    const action = prAction(existing, true);
-    if (action !== "hold") pushed = { branch: action === "update" ? existing!.sourceBranch : wt.branch, prId: existing?.prId ?? 0 };
-    log(action === "update"
-      ? `  [dry-run] Would push to existing PR #${existing!.prId} branch ${existing!.sourceBranch}`
-      : action === "hold"
-        ? `  [dry-run] Would commit on ${wt.branch} but not push: PR #${existing!.prId} has auto-complete set`
-        : `  [dry-run] Would commit, push ${wt.branch} and open a new PR into ${wt.baseBranch}`);
-    if (ticket.prComments) log(`  [dry-run] Would address ${ticket.prComments.threads.length} review thread(s) on PR #${ticket.prComments.pr.prId}`);
-  } else {
-    saveLog(`${ticketId}-output.txt`, result.rawOutput);
-
-    const brief: TicketBrief = { ticketId, ticketName, context: agentContext, linearDesc, linearComments, linearUrl, state: linearState };
-    const after = outcome.publish && hasChangesVsBase(wt) ? await runLoggedChecks("after the change", wt.wtPath, commands) : undefined;
-    let checks = after && classifyChecks(baseline, after);
-    const related = relatedTickets(ticketId, repo, [...agentContext, linearDesc], processed);
-    try {
-      saveLog(`${ticketId}-diff-review.txt`, reviewDiff(wt));
-    } catch (e) {
-      log(`  Could not save the review diff for ${ticketId}: ${errorMessage(e)}`);
-    }
-    const stage = await reviewAndFix(outcome.publish, {
-      regressions: checks ? regressionFindings(checks) : [],
-      recheck: async () => {
-        checks = classifyChecks(baseline, await runLoggedChecks("after the fix", wt.wtPath, commands));
-        return regressionFindings(checks);
-      },
-      hasChanges: () => hasChangesVsBase(wt),
-      snapshot: () => worktreeSnapshot(wt),
-      gateOpen: () => weeklyGateReason() === undefined,
-      lenses: REVIEW_LENSES,
+    const report = result.report;
+    const ticketResult: TicketResult = {
+      ticket,
+      issue,
+      status: (report?.status ?? "needs_review") as TicketResult["status"],
+      title: report?.title ?? "",
+      summary: report?.summary ?? (result.parseError ? `Parse error: ${result.parseError}` : "Agent produced no report."),
+      filesCreated: report?.filesCreated ?? [],
+      filesModified: report?.filesModified ?? [],
+      tests: report?.tests ?? [],
+      verifyCommands: report?.verifyCommands ?? [],
+      notes: report?.notes ?? "",
+      followups: report?.followups ?? [],
       decisions: report?.decisions ?? [],
-      find: async (lens, pass) => {
-        const extras = { checks, related: related.map(r => ({ ticketId: r.ticketId, branch: r.branch })) };
-        if (lens === "codex") {
-          return recordRun(lensStage(lens, pass), await runCodexLens({
-            budget: codexBudgetRef,
-            readUsage: readCodexUsage,
-            claudeGateReason: weeklyGateReason,
-            sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
-            now: Date.now,
-            log,
-            run: () => runCodexFinder(wt.wtPath, brief, report, wt.baseRef, extras),
-          }));
-        }
-        await waitForSession();
-        return recordRun(lensStage(lens, pass), await runFinder(wt.wtPath, lens, brief, report, wt.baseRef, agentOptions, extras));
-      },
-      dedupe: async (candidates, stage = "review-dedupe") => {
-        await waitForSession();
-        return recordRun(stage, await runDedupe(wt.wtPath, candidates, agentOptions));
-      },
-      confirm: async (batch, stage = `review-confirm-${batch.n}`) => {
-        await waitForSession();
-        return recordRun(stage, await runConfirm(wt.wtPath, brief, report, wt.baseRef, batch, agentOptions, { checks }));
-      },
-      source: file => readCited(wt.wtPath, file),
-      ticketText: ticketText(brief),
-      fix: async (findings, round) => {
-        await waitForSession();
-        return recordRun(roundStage("fix", round), await runFix(wt.wtPath, brief, findings, agentOptions));
-      },
-      fixReview: {
-        capture: () => worktreeTree(wt),
-        diff: (from, to) => ({ files: treeDiff(wt, from, to, ["--name-status"]), patch: treeDiff(wt, from, to) }),
-        run: async (round, scope, findings, resolutions, added) => {
-          await waitForSession();
-          return recordRun(roundStage("fix-review", round), await runFixReview(wt.wtPath, brief, wt.baseRef, scope, findings, resolutions, added, agentOptions, { checks }));
-        },
-      },
-      saveOutput: (name, raw) => saveLog(`${ticketId}-${name}.txt`, raw),
-      log,
-    }).catch((e): ReviewStageOutcome => {
-      const reason = errorMessage(e);
-      log(`  Review stage errored for ${ticketId}: ${reason}`);
-      return {
-        review: { outcome: "failed", reason, findings: [], resolutions: [] }, fixReports: [],
-        publish: false, needsReview: true, notes: [`Review stage errored: ${reason}; work kept on local branch, not pushed.`],
-      };
-    });
-    applyReviewStage(ticketResult, stage);
-    if (checks) ticketResult.checks = checkRecords(checks);
-    const notRun = checks?.filter(c => c.status === "not-run") ?? [];
-    for (const c of notRun) log(`  Check did not run: ${c.command}`);
-    if (notRun.length > 0) ticketResult.notes = [ticketResult.notes, `Checks that did not run: ${notRun.map(c => c.name).join(", ")}.`].filter(Boolean).join(" | ");
-    const publish = outcome.publish && stage.publish;
+      worktreePath: wt.wtPath,
+      branch: wt.branch,
+      durationSec: 0,
+      runs: dryRun ? [] : [{ stage: "implement", usage: result.usage }],
+    };
+    const recordRun = <T extends { usage?: RunUsage }>(stage: string, run: T): T => {
+      ticketResult.runs!.push({ stage, usage: run.usage });
+      return run;
+    };
+    if (existing && wt.startedFromPr) {
+      ticketResult.prId = existing.prId;
+      ticketResult.prUrl = existing.url;
+    }
+    const outcome = deriveOutcome(result);
+    ticketResult.status = outcome.status;
+    ticketResult.notes = [ticketResult.notes, ...outcome.notes].filter(Boolean).join(" | ");
 
-    let committed: ReturnType<typeof commitWorktree> | undefined;
-    try {
-      const commit = committed = commitWorktree(wt, commitSubject(ticketId, ticketResult.title ?? "", ticketResult.summary), log);
-      const excluded = commit === "no_changes" ? [] : excludedPathsInBranch(wt);
-      if (excluded.length > 0) {
-        const listed = excluded.slice(0, 5).join(", ");
-        log(`  Not publishing ${wt.branch}: contains excluded files (${listed})`);
-        ticketResult.status = "needs_review";
-        ticketResult.notes = [ticketResult.notes, `Branch contains excluded files (${listed}); not pushed.`].filter(Boolean).join(" | ");
-      } else if (commit !== "no_changes" && publish) {
-        const action = prAction(existing, wt.startedFromPr);
-        let pr: PRResult | undefined;
-        let pushedTo: ExistingPr | undefined;
-        if (action === "update") {
-          pushedTo = existing!;
-          pr = await updatePullRequest(prHost, ticketResult, pushedTo);
-        } else if (action === "hold") {
-          holdForAutoComplete(ticketResult, existing!);
-        } else {
-          pr = await openPullRequest(prHost, ticketResult, wt.baseBranch, parent && { ticketId: parent.ticketId, prId: parent.prId });
-          pushedTo = { prId: pr.prId, sourceBranch: wt.branch, targetBranch: wt.baseBranch, autoComplete: false, url: pr.url };
-        }
-        if (pushedTo) pushed = { branch: pushedTo.sourceBranch, prId: pushedTo.prId };
-        if (pr?.pipelineStatus === "failed" && pushedTo) {
-          const target = pushedTo;
-          const fix = await fixFailingChecks(pr, { ticketId, title: ticketResult.title ?? "" }, {
-            runAgent: async context => {
-              await waitForSession();
-              return recordRun("ci-fix", await runAgent(wt.wtPath, ticketId, ticketName, context, linearDesc, linearComments, linearUrl, linearState, false, agentOptions));
-            },
-            commit: subject => {
-              const outcome = commitWorktree(wt, subject, log);
-              if (outcome !== "no_changes" && excludedPathsInBranch(wt).length > 0) throw new Error("CI fix touched excluded files; not pushing.");
-              return outcome;
-            },
-            publish: () => prHost.updatePr(target, wt.branch, wt.wtPath, { log }),
-            fetchLogs: checks => prHost.ciFailures(wt.wtPath, checks),
-            gateOpen: () => weeklyGateReason() === undefined,
-            log,
-          });
-          settleCi(ticketResult, fix);
-        }
-      } else if (commit !== "no_changes") {
-        log(`  Not publishing ${wt.branch}: ${[...outcome.notes, ...stage.notes].join(" ")}`);
+    let pushed: PushedBranch | undefined;
+    const reports = report?.threads ?? [];
+    if (dryRun) {
+      log(`  [dry-run] Would review the change on ${wt.branch}, then fix any issues found`);
+      const action = prAction(existing, true);
+      if (action !== "hold") pushed = { branch: action === "update" ? existing!.sourceBranch : wt.branch, prId: existing?.prId ?? 0 };
+      log(action === "update"
+        ? `  [dry-run] Would push to existing PR #${existing!.prId} branch ${existing!.sourceBranch}`
+        : action === "hold"
+          ? `  [dry-run] Would commit on ${wt.branch} but not push: PR #${existing!.prId} has auto-complete set`
+          : `  [dry-run] Would commit, push ${wt.branch} and open a new PR into ${wt.baseBranch}`);
+      if (ticket.prComments) log(`  [dry-run] Would address ${ticket.prComments.threads.length} review thread(s) on PR #${ticket.prComments.pr.prId}`);
+    } else {
+      saveLog(`${ticketId}-output.txt`, result.rawOutput);
+
+      const brief: TicketBrief = { ticketId, ticketName, context: agentContext, linearDesc, linearComments, linearUrl, state: linearState };
+      const after = outcome.publish && hasChangesVsBase(wt) ? await runLoggedChecks("after the change", wt.wtPath, commands) : undefined;
+      let checks = after && classifyChecks(baseline, after);
+      const related = relatedTickets(ticketId, repo, [...agentContext, linearDesc], processed);
+      try {
+        saveLog(`${ticketId}-diff-review.txt`, reviewDiff(wt));
+      } catch (e) {
+        log(`  Could not save the review diff for ${ticketId}: ${errorMessage(e)}`);
       }
-    } catch (e) {
-      const message = errorMessage(e);
-      log(`  Commit or PR step failed for ${ticketId}: ${message}`);
-      ticketResult.status = "needs_review";
-      ticketResult.notes = [ticketResult.notes, `Commit/PR failed: ${message}`].filter(Boolean).join(" | ");
-    }
-    const capStopped = pushed === undefined && (result.abortReason ?? (budgetRef.current.gateHit ? "budget cap reached" : undefined));
-    if (ticket.prComments && capStopped) {
-      ticketResult.notes = [ticketResult.notes, `Review comments not settled: ${capStopped}`].filter(Boolean).join(" | ");
-    } else if (ticket.prComments) {
-      const didPush = pushed !== undefined;
-      const verified = didPush && !stage.needsReview && ticketResult.pipelineStatus === "succeeded";
-      await settlePrThreads(prHost, ticketResult, ticket.prComments, { reports, pushed: didPush, verified, changed: committed !== undefined && committed !== "no_changes" }, prWrites, false);
-    }
-    try {
-      saveLog(`${ticketId}-diff.txt`, branchDiff(wt));
-    } catch (e) {
-      log(`  Could not save the diff for ${ticketId}: ${errorMessage(e)}`);
-    }
-  }
+      const stage = await reviewAndFix(outcome.publish, {
+        regressions: checks ? regressionFindings(checks) : [],
+        recheck: async () => {
+          checks = classifyChecks(baseline, await runLoggedChecks("after the fix", wt.wtPath, commands));
+          return regressionFindings(checks);
+        },
+        hasChanges: () => hasChangesVsBase(wt),
+        snapshot: () => worktreeSnapshot(wt),
+        gateOpen: () => weeklyGateReason() === undefined,
+        lenses: REVIEW_LENSES,
+        decisions: report?.decisions ?? [],
+        find: async (lens, pass) => {
+          const extras = { checks, related: related.map(r => ({ ticketId: r.ticketId, branch: r.branch })) };
+          if (lens === "codex") {
+            return recordRun(lensStage(lens, pass), await runCodexLens({
+              budget: codexBudgetRef,
+              readUsage: readCodexUsage,
+              claudeGateReason: weeklyGateReason,
+              sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+              now: Date.now,
+              log,
+              run: () => runCodexFinder(wt.wtPath, brief, report, wt.baseRef, extras),
+            }));
+          }
+          await waitForSession();
+          return recordRun(lensStage(lens, pass), await runFinder(wt.wtPath, lens, brief, report, wt.baseRef, agentOptions, extras));
+        },
+        dedupe: async (candidates, stage = "review-dedupe") => {
+          await waitForSession();
+          return recordRun(stage, await runDedupe(wt.wtPath, candidates, agentOptions));
+        },
+        confirm: async (batch, stage = `review-confirm-${batch.n}`) => {
+          await waitForSession();
+          return recordRun(stage, await runConfirm(wt.wtPath, brief, report, wt.baseRef, batch, agentOptions, { checks }));
+        },
+        source: file => readCited(wt.wtPath, file),
+        ticketText: ticketText(brief),
+        fix: async (findings, round) => {
+          await waitForSession();
+          return recordRun(roundStage("fix", round), await runFix(wt.wtPath, brief, findings, agentOptions));
+        },
+        fixReview: {
+          capture: () => worktreeTree(wt),
+          diff: (from, to) => ({ files: treeDiff(wt, from, to, ["--name-status"]), patch: treeDiff(wt, from, to) }),
+          run: async (round, scope, findings, resolutions, added) => {
+            await waitForSession();
+            return recordRun(roundStage("fix-review", round), await runFixReview(wt.wtPath, brief, wt.baseRef, scope, findings, resolutions, added, agentOptions, { checks }));
+          },
+        },
+        saveOutput: (name, raw) => saveLog(`${ticketId}-${name}.txt`, raw),
+        log,
+      }).catch((e): ReviewStageOutcome => {
+        const reason = errorMessage(e);
+        log(`  Review stage errored for ${ticketId}: ${reason}`);
+        return {
+          review: { outcome: "failed", reason, findings: [], resolutions: [] }, fixReports: [],
+          publish: false, needsReview: true, notes: [`Review stage errored: ${reason}; work kept on local branch, not pushed.`],
+        };
+      });
+      applyReviewStage(ticketResult, stage);
+      if (checks) ticketResult.checks = checkRecords(checks);
+      const notRun = checks?.filter(c => c.status === "not-run") ?? [];
+      for (const c of notRun) log(`  Check did not run: ${c.command}`);
+      if (notRun.length > 0) ticketResult.notes = [ticketResult.notes, `Checks that did not run: ${notRun.map(c => c.name).join(", ")}.`].filter(Boolean).join(" | ");
+      const publish = outcome.publish && stage.publish;
 
-  if (!dryRun && issue && !ticket.prComments) await moveIssue(tracker, issue, reviewMove(issue, ticketResult.status));
-  ticketResult.durationSec = Math.round((Date.now() - startTime) / 1000);
-  log(`  Result: ${ticketResult.status} (${ticketResult.durationSec}s)`);
-  processed.set(ticketId, { branch: wt.branch, repo, pushed });
-  return ticketResult;
+      let committed: ReturnType<typeof commitWorktree> | undefined;
+      try {
+        const commit = committed = commitWorktree(wt, commitSubject(ticketId, ticketResult.title ?? "", ticketResult.summary), log);
+        const excluded = commit === "no_changes" ? [] : excludedPathsInBranch(wt);
+        if (excluded.length > 0) {
+          const listed = excluded.slice(0, 5).join(", ");
+          log(`  Not publishing ${wt.branch}: contains excluded files (${listed})`);
+          ticketResult.status = "needs_review";
+          ticketResult.notes = [ticketResult.notes, `Branch contains excluded files (${listed}); not pushed.`].filter(Boolean).join(" | ");
+        } else if (commit !== "no_changes" && publish) {
+          const action = prAction(existing, wt.startedFromPr);
+          let pr: PRResult | undefined;
+          let pushedTo: ExistingPr | undefined;
+          if (action === "update") {
+            pushedTo = existing!;
+            pr = await updatePullRequest(prHost, ticketResult, pushedTo);
+          } else if (action === "hold") {
+            holdForAutoComplete(ticketResult, existing!);
+          } else {
+            pr = await openPullRequest(prHost, ticketResult, wt.baseBranch, parent && { ticketId: parent.ticketId, prId: parent.prId });
+            pushedTo = { prId: pr.prId, sourceBranch: wt.branch, targetBranch: wt.baseBranch, autoComplete: false, url: pr.url };
+          }
+          if (pushedTo) pushed = { branch: pushedTo.sourceBranch, prId: pushedTo.prId };
+          if (pr?.pipelineStatus === "failed" && pushedTo) {
+            const target = pushedTo;
+            const fix = await fixFailingChecks(pr, { ticketId, title: ticketResult.title ?? "" }, {
+              runAgent: async context => {
+                await waitForSession();
+                return recordRun("ci-fix", await runAgent(wt.wtPath, ticketId, ticketName, context, linearDesc, linearComments, linearUrl, linearState, false, agentOptions));
+              },
+              commit: subject => {
+                const outcome = commitWorktree(wt, subject, log);
+                if (outcome !== "no_changes" && excludedPathsInBranch(wt).length > 0) throw new Error("CI fix touched excluded files; not pushing.");
+                return outcome;
+              },
+              publish: () => prHost.updatePr(target, wt.branch, wt.wtPath, { log }),
+              fetchLogs: checks => prHost.ciFailures(wt.wtPath, checks),
+              gateOpen: () => weeklyGateReason() === undefined,
+              log,
+            });
+            settleCi(ticketResult, fix);
+          }
+        } else if (commit !== "no_changes") {
+          log(`  Not publishing ${wt.branch}: ${[...outcome.notes, ...stage.notes].join(" ")}`);
+        }
+      } catch (e) {
+        const message = errorMessage(e);
+        log(`  Commit or PR step failed for ${ticketId}: ${message}`);
+        ticketResult.status = "needs_review";
+        ticketResult.notes = [ticketResult.notes, `Commit/PR failed: ${message}`].filter(Boolean).join(" | ");
+      }
+      const capStopped = pushed === undefined && (result.abortReason ?? (budgetRef.current.gateHit ? "budget cap reached" : undefined));
+      if (ticket.prComments && capStopped) {
+        ticketResult.notes = [ticketResult.notes, `Review comments not settled: ${capStopped}`].filter(Boolean).join(" | ");
+      } else if (ticket.prComments) {
+        const didPush = pushed !== undefined;
+        const verified = didPush && !stage.needsReview && ticketResult.pipelineStatus === "succeeded";
+        await settlePrThreads(prHost, ticketResult, ticket.prComments, { reports, pushed: didPush, verified, changed: committed !== undefined && committed !== "no_changes" }, prWrites, false);
+      }
+      try {
+        saveLog(`${ticketId}-diff.txt`, branchDiff(wt));
+      } catch (e) {
+        log(`  Could not save the diff for ${ticketId}: ${errorMessage(e)}`);
+      }
+    }
+
+    if (!dryRun && issue && !ticket.prComments) await moveIssue(tracker, issue, reviewMove(issue, ticketResult.status));
+    ticketResult.durationSec = Math.round((Date.now() - startTime) / 1000);
+    log(`  Result: ${ticketResult.status} (${ticketResult.durationSec}s)`);
+    processed.set(ticketId, { branch: wt.branch, repo, pushed });
+    return ticketResult;
+  } finally {
+    devEnv?.stop();
+  }
 }
 
 function freshGate(budgetRef: { current: NightBudget }): UsageGate {
@@ -657,6 +665,7 @@ async function main() {
 
   mkdirSync(logsDir, { recursive: true });
   mkdirSync(reportsDir, { recursive: true });
+  if (!dryRun) rmSync(devEnvDir(ROOT), { recursive: true, force: true });
   const base = reportBase(date, name => existsSync(path.join(reportsDir, name)));
   const heartbeat = startHeartbeat(
     { pid: process.pid, base, startedAt: startedAtDate },

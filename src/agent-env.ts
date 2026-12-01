@@ -14,7 +14,7 @@ export function agentEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 const DENY_READ = ["~/.ssh", "~/.aws", "~/.azure", "~/.config/gh", "~/.npmrc", "~/.netrc", "~/.git-credentials"];
 
 export function buildAgentSettings(
-  { network, allowLocalBinding }: Pick<RepoConfig, "network" | "allowLocalBinding">, nightshiftRoot: string, { readLogs = false, secretFiles = [] }: { readLogs?: boolean; secretFiles?: string[] } = {},
+  { network, allowLocalBinding, devEnv }: Pick<RepoConfig, "network" | "allowLocalBinding" | "devEnv">, nightshiftRoot: string, { readLogs = false, secretFiles = [] }: { readLogs?: boolean; secretFiles?: string[] } = {},
 ): string {
   const deniedFiles = [`${nightshiftRoot}/.env`, ...secretFiles, ...(readLogs ? [] : [`${nightshiftRoot}/logs`])];
   const denyRead = [...deniedFiles, ...DENY_READ];
@@ -32,7 +32,7 @@ export function buildAgentSettings(
       allowUnsandboxedCommands: false,
       filesystem: { denyRead },
       network: {
-        strictAllowlist: true, allowedDomains: network, deniedDomains: PR_HOST_DENIED_DOMAINS,
+        strictAllowlist: true, allowedDomains: devEnv ? [...network, new URL(devEnv.url).hostname] : network, deniedDomains: PR_HOST_DENIED_DOMAINS,
         ...(allowLocalBinding ? { allowLocalBinding: true } : {}),
       },
     },

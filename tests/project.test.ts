@@ -136,6 +136,21 @@ describe("parseProjectConfig", () => {
     expect(() => parse(withRepo(patch))).toThrow(message);
   });
 
+  it("accepts a devEnv url", () => {
+    const devEnv = { url: "https://org1.crm.dynamics.com/" };
+    expect(parse(withRepo({ devEnv })).repos.app.devEnv).toEqual(devEnv);
+  });
+
+  it.each([
+    [{ url: "http://org1.crm.dynamics.com/" }, /devEnv needs an https url/],
+    [{ url: "not a url" }, /devEnv needs an https url/],
+    [{}, /devEnv needs an https url/],
+    [{ url: "https://org1.crm.dynamics.com/", token: "x" }, /devEnv has unknown key "token"/],
+    ["https://org1.crm.dynamics.com/", /devEnv must be an object/],
+  ])("rejects an invalid devEnv %j", (devEnv, message) => {
+    expect(() => parse(withRepo({ devEnv }))).toThrow(message);
+  });
+
   it("defaults setup, network, tools and allowLocalBinding", () => {
     expect(parse(withRepo({})).repos.app).toEqual(parsedRepos.main);
   });

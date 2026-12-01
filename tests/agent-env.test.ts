@@ -39,6 +39,11 @@ describe("agentEnv", () => {
   });
 });
 
+it("keeps the dev environment variable names out of the secret filter", () => {
+  const names = { DEV_ENV_URL: "https://x/", DEV_ENV_TOKEN_FILE: "/f" };
+  expect(agentEnv(names)).toMatchObject(names);
+});
+
 describe("buildAgentSettings", () => {
   const root = "/Users/adam/Developer/nightshift";
   const repo = { network: ["registry.example.com"], allowLocalBinding: false };
@@ -47,6 +52,12 @@ describe("buildAgentSettings", () => {
     const s = JSON.parse(buildAgentSettings(repo, root));
     expect(s.sandbox).toMatchObject({ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false });
     expect(s.sandbox.network.strictAllowlist).toBe(true);
+  });
+
+  it("allows only the dev environment host on top of the network list", () => {
+    const withDevEnv = JSON.parse(buildAgentSettings({ ...repo, devEnv: { url: "https://org1.crm.dynamics.com/api/data" } }, root));
+    expect(withDevEnv.sandbox.network.allowedDomains).toEqual(["registry.example.com", "org1.crm.dynamics.com"]);
+    expect(JSON.parse(buildAgentSettings(repo, root)).sandbox.network.allowedDomains).toEqual(["registry.example.com"]);
   });
 
   it("blocks reading nightshift's .env from Bash and the Read tool", () => {

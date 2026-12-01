@@ -27,6 +27,7 @@ export interface RepoConfig {
   network: string[];
   allowLocalBinding: boolean;
   tools: string[];
+  devEnv?: { url: string };
 }
 
 export interface Project {
@@ -92,7 +93,8 @@ export function resolveTestDbPath(
   return script;
 }
 
-const REPO_KEYS = ["path", "description", "setup", "checks", "network", "allowLocalBinding", "tools"];
+const REPO_KEYS = ["path", "description", "setup", "checks", "network", "allowLocalBinding", "tools", "devEnv"];
+const DEV_ENV_KEYS = ["url"];
 const SETUP_KEYS = ["command", "in"];
 const CHECK_KEYS = ["name", "command", "in"];
 
@@ -114,6 +116,16 @@ function parseCommands(repoName: string, label: string, raw: unknown, keys: stri
   });
 }
 
+function parseDevEnv(repoName: string, raw: unknown, fail: (reason: string) => never): { url: string } {
+  const where = `repo ${repoName} devEnv`;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return fail(`${where} must be an object`);
+  const unknown = Object.keys(raw).find(key => !DEV_ENV_KEYS.includes(key));
+  if (unknown) fail(`${where} has unknown key "${unknown}" (expected ${DEV_ENV_KEYS.join(", ")})`);
+  const { url } = raw as { url?: unknown };
+  if (typeof url !== "string" || !URL.canParse(url) || new URL(url).protocol !== "https:") fail(`${where} needs an https url`);
+  return { url: url as string };
+}
+
 function parseRepo(repoName: string, repo: Record<string, unknown>, fail: (reason: string) => never): RepoConfig {
   if ("toolchain" in repo) {
     fail(`repo ${repoName}: "toolchain" was removed; list setup, checks, network and tools instead (see docs/setup.md)`);
@@ -132,6 +144,7 @@ function parseRepo(repoName: string, repo: Record<string, unknown>, fail: (reaso
   if (!isStringList(tools)) fail(`repo ${repoName} tools must be a list of command prefixes`);
   const allowLocalBinding = repo.allowLocalBinding ?? false;
   if (typeof allowLocalBinding !== "boolean") fail(`repo ${repoName} allowLocalBinding must be true or false`);
+  const devEnv = repo.devEnv === undefined ? undefined : parseDevEnv(repoName, repo.devEnv, fail);
   return {
     path: repo.path as string,
     description: String(repo.description ?? ""),
@@ -139,6 +152,7 @@ function parseRepo(repoName: string, repo: Record<string, unknown>, fail: (reaso
     network: network as string[],
     allowLocalBinding: allowLocalBinding as boolean,
     tools: tools as string[],
+    ...(devEnv ? { devEnv } : {}),
   };
 }
 
