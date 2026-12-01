@@ -104,7 +104,7 @@ Each repo lists its own commands. Nothing is built in:
 - `network` (optional): hosts the sandbox lets agents and tests reach, such as package registries and local services.
 - `allowLocalBinding` (optional): lets sandboxed tests listen on localhost.
 - `tools` (optional): command prefixes the implementing agent may run, such as `npm` or `.venv/bin/pytest`. The review agent can only run the check commands.
-- `devEnv` (optional): `{ "url": "https://<host>/" }`, one personal Dataverse environment. The sandbox allows that host, and the runner mints a token with `az account get-access-token` (the machine's own login, which the agent can't read) into `state/dev-env/<ticket>.token`, refreshed every 10 minutes and deleted when the ticket ends. The agent gets `DEV_ENV_URL` and `DEV_ENV_TOKEN_FILE` to call the Web API with curl. If minting fails the ticket runs without them.
+- `devEnv` (optional): `{ "url": "https://<host>/" }`, one personal Dataverse environment. The sandbox allows that host. Before each ticket the runner mints a token with `az account get-access-token` (the machine's own login, which the agent can't read) and writes an `Authorization` header to `state/dev-env/<ticket>.token`, refreshes it every 4 minutes and deletes it when the ticket ends. The ticket context gives the agent the literal `curl -s -H @<file> <url>api/data/v9.2/...` line, because Claude Code needs an approval for `$(...)` or `$VAR` that nobody can give at night. If the mint fails, the ticket runs without the environment. Add `curl` to `tools`.
 
 `toolchain` was removed. A repo that still has it fails validation.
 
