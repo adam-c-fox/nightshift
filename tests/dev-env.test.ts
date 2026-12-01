@@ -10,20 +10,20 @@ const file = () => join(mkdtempSync(join(tmpdir(), "dev-env-")), "nested", "t.to
 afterEach(() => vi.useRealTimers());
 
 describe("startDevEnvToken", () => {
-  it("writes the token with mode 0600 and returns the env", async () => {
+  it("writes the Authorization header with mode 0600 and names the literal file and URL in the context", async () => {
     const f = file();
     const token = await startDevEnvToken(url, f, { mint: async () => "tok", log: () => {} });
-    expect(readFileSync(f, "utf-8")).toBe("tok");
+    expect(readFileSync(f, "utf-8")).toBe("Authorization: Bearer tok\n");
     expect(statSync(f).mode & 0o777).toBe(0o600);
-    expect(token.env).toEqual({ DEV_ENV_URL: url, DEV_ENV_TOKEN_FILE: f });
+    expect(token.context).toContain(`curl -s -H @${f} https://org1.crm.dynamics.com/api/data/v9.2/<path>`);
     token.stop();
   });
 
-  it("carries on with an empty env when the first mint fails, without logging a token", async () => {
+  it("carries on with no context when the first mint fails, without logging a token", async () => {
     const f = file();
     const log = vi.fn();
     const token = await startDevEnvToken(url, f, { mint: async () => { throw new Error("az not logged in"); }, log });
-    expect(token.env).toEqual({});
+    expect(token.context).toBeUndefined();
     expect(existsSync(f)).toBe(false);
     expect(log).toHaveBeenCalledWith(expect.stringContaining("az not logged in"));
     token.stop();
@@ -44,9 +44,9 @@ describe("startDevEnvToken", () => {
       .mockResolvedValueOnce("first").mockResolvedValueOnce("second").mockRejectedValueOnce(new Error("boom"));
     const token = await startDevEnvToken(url, f, { mint, refreshMs: 1000, log });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(readFileSync(f, "utf-8")).toBe("second");
+    expect(readFileSync(f, "utf-8")).toBe("Authorization: Bearer second\n");
     await vi.advanceTimersByTimeAsync(1000);
-    expect(readFileSync(f, "utf-8")).toBe("second");
+    expect(readFileSync(f, "utf-8")).toBe("Authorization: Bearer second\n");
     expect(log).toHaveBeenCalledWith(expect.stringContaining("boom"));
     token.stop();
   });

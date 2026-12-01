@@ -308,21 +308,21 @@ async function processTicket(
   }
   const continuing = existing !== null && (dryRun || wt.startedFromPr);
   const commands = dryRun ? [] : repoCheckCommands(repoConfig, wt.wtPath);
-  const agentContext = [
-    ...(continuing ? [continuingPrContext(existing.prId)] : []), ...(parent ? [stackedContext(parent)] : []),
-    ...(commands.length > 0 ? [checksContext(commands)] : []), ...context,
-  ];
-
   const devEnv = repoConfig.devEnv && !dryRun
     ? await startDevEnvToken(repoConfig.devEnv.url, path.join(devEnvDir(ROOT), `${ticketId}.token`), { log })
     : undefined;
   try {
+    const agentContext = [
+      ...(continuing ? [continuingPrContext(existing.prId)] : []), ...(parent ? [stackedContext(parent)] : []),
+      ...(commands.length > 0 ? [checksContext(commands)] : []), ...(devEnv?.context ? [devEnv.context] : []), ...context,
+    ];
+
     const weeklyGateReason = () => weeklyGate(budgetRef, "mid-ticket");
     const agentOptions = {
       shouldAbort: weeklyGateReason,
       shouldPause: () => sessionAbortReason(budgetRef.current),
       waitForSession: async () => { await waitForSession(); weeklyGateReason(); },
-      env: { ...agentEnv(process.env), ...devEnv?.env }, settings: buildAgentSettings(repoConfig, ROOT, { secretFiles: projectEnvFiles() }), repo: repoConfig, instructions,
+      env: agentEnv(process.env), settings: buildAgentSettings(repoConfig, ROOT, { secretFiles: projectEnvFiles() }), repo: repoConfig, instructions,
     };
     const baseline = dryRun ? [] : await runLoggedChecks("before the change", wt.wtPath, commands);
     if (!dryRun) await waitForSession();

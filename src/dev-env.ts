@@ -3,7 +3,7 @@ import path from "node:path";
 import { execAsync } from "./exec.js";
 
 export interface DevEnvToken {
-  env: Record<string, string>;
+  context?: string;
   stop(): void;
 }
 
@@ -26,18 +26,20 @@ export async function startDevEnvToken(
   let stopped = false;
   const write = async () => {
     const token = await mint(url);
-    if (!stopped) writeFileSync(file, token, { mode: 0o600 });
+    if (!stopped) writeFileSync(file, `Authorization: Bearer ${token}\n`, { mode: 0o600 });
   };
   try {
     mkdirSync(path.dirname(file), { recursive: true });
     await write();
   } catch (e) {
     log(`  Dev environment token not minted, continuing without it: ${(e as Error).message}`);
-    return { env: {}, stop() {} };
+    return { stop() {} };
   }
   const timer = setInterval(() => {
     write().catch(e => log(`  Dev environment token refresh failed, keeping the old one: ${(e as Error).message}`));
   }, refreshMs);
   timer.unref();
-  return { env: { DEV_ENV_URL: url, DEV_ENV_TOKEN_FILE: file }, stop() { stopped = true; clearInterval(timer); rmSync(file, { force: true }); } };
+  const base = new URL("api/data/v9.2/", url).href;
+  const context = `Personal dev environment ${base} is reachable for this ticket (see the project instructions). Call it exactly like this, with the literal path and URL: curl -s -H @${file} ${base}<path>. That file holds the Authorization header; never print or copy it.`;
+  return { context, stop() { stopped = true; clearInterval(timer); rmSync(file, { force: true }); } };
 }

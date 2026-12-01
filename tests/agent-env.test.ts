@@ -39,11 +39,6 @@ describe("agentEnv", () => {
   });
 });
 
-it("keeps the dev environment variable names out of the secret filter", () => {
-  const names = { DEV_ENV_URL: "https://x/", DEV_ENV_TOKEN_FILE: "/f" };
-  expect(agentEnv(names)).toMatchObject(names);
-});
-
 describe("buildAgentSettings", () => {
   const root = "/Users/adam/Developer/nightshift";
   const repo = { network: ["registry.example.com"], allowLocalBinding: false };
