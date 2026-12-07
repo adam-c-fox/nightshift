@@ -226,4 +226,9 @@ describe("firstFailingLine", () => {
     expect(firstFailingLine("one\ntwo\n")).toBe("two");
     expect(firstFailingLine("")).toBe("");
   });
+
+  it("finds node --test failure lines", () => {
+    expect(firstFailingLine("ok 1 - a\n    not ok 2 - b\n}\n")).toBe("not ok 2 - b");
+    expect(firstFailingLine("✔ a\n✖ b (1ms)\n}\n")).toBe("✖ b (1ms)");
+  });
 });

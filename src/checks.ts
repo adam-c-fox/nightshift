@@ -120,7 +120,7 @@ export const regressions = (checks: ClassifiedCheck[]): ClassifiedCheck[] => che
 
 export function firstFailingLine(outputTail: string): string {
   const lines = outputTail.split(/\r?\n/).map(l => l.trim()).filter(l => l !== "");
-  const line = lines.find(l => /\b(error|fail(ed|ure|s)?)\b|✗|×|FAIL/i.test(l)) ?? lines[lines.length - 1] ?? "";
+  const line = lines.find(l => /\b(error|fail(ed|ure|s)?)\b|✗|×|✖|^not ok\b|FAIL/i.test(l)) ?? lines[lines.length - 1] ?? "";
   return line.slice(0, FINDING_DETAIL_CHARS);
 }
 
