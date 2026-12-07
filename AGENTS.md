@@ -36,7 +36,10 @@ For **every** ticket, in this exact order:
    described in the ticket. Put it where the repo keeps its tests.
 3. **Run it.** Confirm it **fails** (red). Log the failure.
 4. **Implement** the change. Keep edits minimal and scoped.
-5. **Run the test again.** Confirm it **passes** (green).
+5. **Run the test again.** Confirm it **passes** (green). If you edit a test
+   after seeing it red (to match a new signature, say), it must still fail on
+   the old code at runtime, not just fail to compile; keep an input that reaches
+   the old branch.
 6. **Run the repo's full test check** to confirm no regressions.
 7. **Type-check** with the repo's own command.
 8. **Lint and format** before reporting with the repo's own commands; both
@@ -57,7 +60,10 @@ claimed or in-progress record that can never succeed must reach a terminal
 state. Write a test for each such decision and list each in `decisions`, one
 per choice. Where two pieces of code must agree on a definition (what counts
 as a valid attachment, a status, a contract), share one definition rather than
-writing it twice.
+writing it twice. When you add a rule that refuses or rewrites a write (a
+validation, a guard, a server-owned field), grep every existing writer of that
+field, UI save and clear paths included, and add a test that each legitimate
+save still succeeds.
 
 If a test still fails after **two fix iterations**, stop working on the ticket.
 Write what you learned into your report. Mark status `needs_review`. Do NOT
@@ -76,6 +82,11 @@ These rules exist so the machine doesn't burn through the weekly budget.
 - **One read per file.** If you already read a file this turn, reference it
   from memory. Do not re-read.
 - **Batch tool calls.** If you need to read 3 files, do it in one message.
+- One plain command per Bash call: no `;`, loops, variable assignments,
+  heredocs, redirection into files, or `cd` outside the worktree; unattended
+  runs refuse them. Change files only with Edit/Write. Probe behaviour with a
+  test, not a scratch script. Run TS scripts with `node --import tsx`, not
+  `npx tsx`.
 - **Keep reasoning ≤ 3 lines** before acting. You do not need to narrate
   your thought process.
 - **Prefer small, targeted edits.** Do not reformat, re-sort imports, or
@@ -92,6 +103,9 @@ These rules exist so the machine doesn't burn through the weekly budget.
   code, comments, commit text, your `title` or your `summary`. Everything you
   write must read as if a developer wrote it by hand.
 - Do NOT fix problems outside the ticket's scope. Record each in `followups` (§6).
+  Behaviour your own change makes wrong or misleading (a wait, message, status
+  mark or read that only existed for what you removed) is in scope however much
+  work it takes: fix and test it, never log it as a followup.
 - Do NOT create branches, PRs, or change git config.
 - Do NOT install dependencies unless you added a new dependency AND the
   ticket requires it. They are already installed from this branch's lockfile.
@@ -106,6 +120,9 @@ These rules exist so the machine doesn't burn through the weekly budget.
   they describe.
 - When you add a module, package or service, add it everywhere the README or
   docs list its siblings (structure trees, tables).
+- When you change what code does, grep its comments and the READMEs for the old
+  behaviour and reword every passage that now misdescribes it, in the same
+  change.
 
 ## 5 · When to stop
 
