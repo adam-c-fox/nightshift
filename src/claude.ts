@@ -654,7 +654,7 @@ function usageOf(parsed: any): RunUsage {
   };
 }
 
-export function parseRunOutput(stdout: string): { text: string; usage?: RunUsage } {
+export function parseRunOutput(stdout: string): { text: string; usage?: RunUsage; subtype?: string; error?: string } {
   let parsed: any;
   try {
     parsed = JSON.parse(stdout);
@@ -662,8 +662,11 @@ export function parseRunOutput(stdout: string): { text: string; usage?: RunUsage
     return { text: stdout };
   }
   if (typeof parsed?.result !== "string") return { text: stdout };
-  return { text: parsed.result, usage: usageOf(parsed) };
+  return { text: parsed.result, usage: usageOf(parsed), subtype: parsed.subtype, error: parsed.errors?.[0] };
 }
+
+export const TURN_LIMIT_WRAP_UP = "Turn limit reached. Stop work and write the ---REPORT--- block now, status partial, listing what remains in notes.";
+const WRAP_UP_MAX_TURNS = 5;
 
 export const MAX_RESUMES = 2;
 export const RESUME_PROMPT = "You were paused because of a usage limit. Continue the task from where you stopped and end with the required output block.";
@@ -707,7 +710,7 @@ export function pauseAfterExit(
 }
 
 export async function execClaude(
-  worktreePath: string, prompt: string, systemPrompt: string, profile: ToolProfile, options: RunAgentOptions, addDirs: string[] = [],
+  worktreePath: string, prompt: string, systemPrompt: string, profile: ToolProfile, options: RunAgentOptions, addDirs: string[] = [], wrapUp?: string,
 ): Promise<ClaudeRun> {
   const baseArgs = agentRunArgs(buildClaudeArgs(systemPrompt, profile, addDirs), options.settings, profile);
   const sessionId = randomUUID();
@@ -725,16 +728,28 @@ export async function execClaude(
   };
   const { attempts, stopReason } = await runResumable(attempt, options);
 
+  const hitTurnLimit = parseRunOutput(attempts[attempts.length - 1].proc.stdout).subtype === "error_max_turns";
+  if (wrapUp && hitTurnLimit && !stopReason) {
+    const proc = await runWithWatchdog("claude", [...withFlagValue(baseArgs, "--max-turns", String(WRAP_UP_MAX_TURNS)), ...sessionArgs(sessionId, true)], {
+      cwd: worktreePath, input: wrapUp, env: options.env, timeoutMs: SAFETY_TIMEOUT_MS,
+      checkIntervalMs: options.checkIntervalMs ?? USAGE_CHECK_INTERVAL_MS, shouldAbort: options.shouldAbort,
+    });
+    attempts.push({ proc });
+  }
+
   const last = attempts[attempts.length - 1].proc;
   const abortReason = stopReason ?? last.abortReason;
+  const parsed = attempts.map(a => parseRunOutput(a.proc.stdout));
+  const reason = parsed[parsed.length - 1].error;
   const failure = last.error
     ? `claude failed to run: ${last.error.message}`
     : abortReason
       ? `claude stopped: ${abortReason}`
       : last.status !== 0
-      ? `claude exited with status ${last.status}${last.signal ? ` (${last.signal})` : ""}`
+      ? reason
+        ? `claude failed: ${reason}`
+        : `claude exited with status ${last.status}${last.signal ? ` (${last.signal})` : ""}`
       : undefined;
-  const parsed = attempts.map(a => parseRunOutput(a.proc.stdout));
   const text = parsed[parsed.length - 1].text;
   const rawOutput = [...parsed.flatMap((p, i) => [p.text, attempts[i].proc.stderr]), failure ?? ""].filter(Boolean).join("\n");
   return { stdout: text, rawOutput, failure, abortReason, usage: sumUsage(parsed.map(p => p.usage)) };
@@ -849,7 +864,7 @@ export async function runAgent(
   }
 
   if (options.instructions === undefined) throw new Error("instructions missing");
-  const run = await execClaude(worktreePath, prompt, options.instructions, editProfile(options.repo), options);
+  const run = await execClaude(worktreePath, prompt, options.instructions, editProfile(options.repo), options, [], TURN_LIMIT_WRAP_UP);
   const { value: report, error: parseError } = parseOrError(run.stdout, run.failure, parseReportBlock);
   return { success: run.failure === undefined, rawOutput: run.rawOutput, report, parseError, failure: run.failure, abortReason: run.abortReason, usage: run.usage };
 }
