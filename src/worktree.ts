@@ -293,3 +293,18 @@ export function worktreeSnapshot(wt: Worktree): string {
 export function treeDiff(wt: Worktree, from: string, to: string, args: string[] = []): string {
   return git(["diff", ...args, from, to, ...PATHSPEC], wt.wtPath);
 }
+
+export interface WorktreeMark { head: string; tree: string }
+
+export const markWorktree = (wt: Worktree): WorktreeMark => ({ head: git(["rev-parse", "HEAD"], wt.wtPath).trim(), tree: worktreeTree(wt) });
+
+export const fixWipBranch = (wt: Worktree): string => `${wt.branch}-fix-wip`;
+
+export function restoreWorktree(wt: Worktree, mark: WorktreeMark): void {
+  const wip = git(["commit-tree", worktreeTree(wt), "-p", "HEAD", "-m", `wip: fix run on ${wt.branch}`], wt.wtPath).trim();
+  git(["branch", "-f", fixWipBranch(wt), wip], wt.wtPath);
+  git(["reset", "--hard", mark.head], wt.wtPath);
+  git(["clean", "-fdq"], wt.wtPath);
+  git(["read-tree", "--reset", "-u", mark.tree], wt.wtPath);
+  git(["reset", "-q"], wt.wtPath);
+}

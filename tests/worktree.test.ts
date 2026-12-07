@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { branchDiff, chooseBranchName, commitWorktree, createWorktree, excludedPathsInBranch, hasChangesVsBase, reviewDiff, ticketBranchName, treeDiff, worktreeSnapshot, worktreeTree, worktreePath, type WorktreeSpec } from "../src/worktree.js";
+import { branchDiff, chooseBranchName, commitWorktree, createWorktree, excludedPathsInBranch, hasChangesVsBase, markWorktree, restoreWorktree, reviewDiff, ticketBranchName, treeDiff, worktreeSnapshot, worktreeTree, worktreePath, type WorktreeSpec } from "../src/worktree.js";
 
 const run = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -522,5 +522,45 @@ describe("worktreeTree and treeDiff", () => {
     expect(treeDiff(wt, from, to, ["--name-status"]).trim()).toBe("A\tcreated.ts");
     expect(treeDiff(wt, from, to)).toContain("+hello");
     expect(treeDiff(wt, from, from)).toBe("");
+  });
+});
+
+describe("restoreWorktree", () => {
+  let wt: ReturnType<typeof createWorktree>;
+  beforeEach(() => {
+    const env = makeRepo();
+    wt = createWorktree({ repoPath: env.repoPath, ticketId: "ENG-1", repo: { setup: [] }, branchBase: "adamfox/eng-1-fix" }, noop, noInstall);
+    writeFileSync(join(wt.wtPath, "reviewed.ts"), "reviewed\n");
+    writeFileSync(join(wt.wtPath, ".gitignore"), "node_modules/\n*.tfplan\nignored.log\n");
+  });
+
+  const fixerBreaksThings = () => {
+    writeFileSync(join(wt.wtPath, "reviewed.ts"), "broken\n");
+    writeFileSync(join(wt.wtPath, "scratch.ts"), "scratch\n");
+    run(wt.wtPath, "add", "scratch.ts");
+    run(wt.wtPath, "commit", "-q", "-m", "scratch");
+    writeFileSync(join(wt.wtPath, "more.ts"), "more\n");
+  };
+
+  it("puts the reviewed state back and keeps the fixer's state on a wip branch", () => {
+    const mark = markWorktree(wt);
+    fixerBreaksThings();
+    restoreWorktree(wt, mark);
+    expect(readFileSync(join(wt.wtPath, "reviewed.ts"), "utf-8")).toBe("reviewed\n");
+    expect(existsSync(join(wt.wtPath, "scratch.ts"))).toBe(false);
+    expect(existsSync(join(wt.wtPath, "more.ts"))).toBe(false);
+    expect(worktreeTree(wt)).toBe(mark.tree);
+    expect(run(wt.wtPath, "rev-parse", "HEAD")).toBe(mark.head);
+    const wip = `${wt.branch}-fix-wip`;
+    expect(run(wt.wtPath, "show", `${wip}:reviewed.ts`)).toBe("broken");
+    expect(run(wt.wtPath, "show", `${wip}:more.ts`)).toBe("more");
+    expect(run(wt.wtPath, "show", `${wip}:scratch.ts`)).toBe("scratch");
+  });
+
+  it("leaves an untouched worktree as it was", () => {
+    const mark = markWorktree(wt);
+    restoreWorktree(wt, mark);
+    expect(worktreeTree(wt)).toBe(mark.tree);
+    expect(readFileSync(join(wt.wtPath, "reviewed.ts"), "utf-8")).toBe("reviewed\n");
   });
 });

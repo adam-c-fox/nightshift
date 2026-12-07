@@ -5,6 +5,7 @@ import type {
   ReviewFinding, ReviewLens, ReviewRisk, ReviewStage, TestResult, TicketConflict, TicketReview, VerifyResult,
 } from "./types.js";
 import { lensLabel, lensStage, roundStage } from "./types.js";
+import type { WorktreeMark } from "./worktree.js";
 import { confirmAll, sortVerdicts, type ConfirmDeps } from "./confirm.js";
 
 export type FixStage = "fix" | "fix-diff" | "fix-review" | `${"fix" | "fix-diff" | "fix-review"}-${number}`;
@@ -13,6 +14,11 @@ export interface FixReviewDeps {
   capture(): string;
   diff(from: string, to: string): { files: string; patch: string };
   run(round: number, scope: FixScope, findings: ReviewFinding[], resolutions: FixResolution[], added: Decision[]): Promise<FixReviewRunResult>;
+}
+
+export interface FixRollback {
+  mark(): WorktreeMark;
+  restore(mark: WorktreeMark): string;
 }
 
 export interface ReviewDeps extends ConfirmDeps {
@@ -24,6 +30,7 @@ export interface ReviewDeps extends ConfirmDeps {
   regressions?: ReviewFinding[];
   recheck?(): Promise<ReviewFinding[]>;
   fixReview?: FixReviewDeps;
+  rollbackFix?: FixRollback;
   saveOutput(stage: ReviewStage | ConfirmStage | FixStage, raw: string): void;
 }
 
@@ -404,6 +411,7 @@ async function fixRound(round: number, toFix: ReviewFinding[], ctx: RoundContext
   const { deps } = ctx;
   const fixReview = deps.fixReview;
   const from = fixReview?.capture();
+  const reviewedState = deps.rollbackFix?.mark();
   deps.log(round > 1 ? `  Fixing review findings (round ${round})` : "  Fixing review findings");
   const fix = await deps.fix(toFix, round);
   deps.saveOutput(roundStage("fix", round), fix.rawOutput);
@@ -411,10 +419,11 @@ async function fixRound(round: number, toFix: ReviewFinding[], ctx: RoundContext
   const change = fixReview && from !== undefined ? captureChange(fixReview, from, round, deps) : undefined;
   const outcome: RoundOutcome = { resolutions: [], reopened: [], confirmed: [], candidates: [], risks: [], conflicts: [], notes: [], needsReview: false, publish: true, stop: false };
 
+  const rollback = !agent.publish && reviewedState ? deps.rollbackFix?.restore(reviewedState) : undefined;
   const remaining = deps.recheck ? await deps.recheck() : [];
 
   if (!agent.publish) {
-    const notes = agent.notes.join(" ");
+    const notes = [agent.notes.join(" "), rollback].filter(Boolean).join(" ");
     return {
       ...outcome, resolutions: notFixed(toFix, "the fix run did not finish"), remaining, notes: [round > 1 ? notes : `Review found ${toFix.length} issue(s). ${notes}`],
       needsReview: true, stop: true, ...(change ? { run: fixReviewRun(round, "skipped", change.count, 0, "the fix run did not finish") } : {}),

@@ -171,6 +171,26 @@ describe("reviewAndFix", () => {
     expect(outcome.review.resolutions.every(r => r.status === "not_fixed")).toBe(true);
   });
 
+  it("rolls back a failed fix before rechecking and says so in the notes", async () => {
+    const order: string[] = [];
+    const { run } = harness({
+      find: async () => reviewed(finding("R1", "blocker")),
+      fix: async () => ({ success: false, rawOutput: "", failure: "claude failed: Reached maximum number of turns (80)" }),
+      rollbackFix: { mark: () => ({ head: "h", tree: "t" }), restore: mark => { order.push(`restore ${mark.tree}`); return "Fixer's work saved on branch b-fix-wip; the ticket branch is back at the reviewed change." } },
+      recheck: async () => { order.push("recheck"); return []; },
+    });
+    const outcome = await run();
+    expect(order).toEqual(["restore t", "recheck"]);
+    expect(outcome.notes.join(" ")).toContain("saved on branch b-fix-wip");
+  });
+
+  it("does not roll back a fix that finished", async () => {
+    const restore = vi.fn(() => "");
+    const { run } = harness({ find: async () => reviewed(finding("R1", "major")), rollbackFix: { mark: () => ({ head: "h", tree: "t" }), restore } });
+    await run();
+    expect(restore).not.toHaveBeenCalled();
+  });
+
   it("publishes after a crashed fix when no blocker was found", async () => {
     const { run } = harness({
       find: async () => reviewed(finding("R1", "major")),

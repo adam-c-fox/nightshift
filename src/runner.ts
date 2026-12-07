@@ -34,7 +34,7 @@ import { devEnvDir, startDevEnvToken } from "./dev-env.js";
 import { startTestDb } from "./test-db.js";
 import { localDate } from "./time.js";
 import { runtimeSettings } from "./settings.js";
-import { createWorktree, ticketBranchName, branchDiff, commitWorktree, excludedPathsInBranch, hasChangesVsBase, reviewDiff, treeDiff, worktreePath, worktreeSnapshot, worktreeTree, type Worktree } from "./worktree.js";
+import { createWorktree, ticketBranchName, branchDiff, commitWorktree, excludedPathsInBranch, fixWipBranch, hasChangesVsBase, markWorktree, restoreWorktree, reviewDiff, treeDiff, worktreePath, worktreeSnapshot, worktreeTree, type Worktree } from "./worktree.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 let logsDir = path.join(ROOT, "logs");
@@ -426,6 +426,13 @@ async function processTicket(
         fix: async (findings, round) => {
           await waitForSession();
           return recordRun(roundStage("fix", round), await runFix(wt.wtPath, brief, findings, agentOptions, report?.threads));
+        },
+        rollbackFix: {
+          mark: () => markWorktree(wt),
+          restore: mark => {
+            restoreWorktree(wt, mark);
+            return `The fix run's work is saved on branch ${fixWipBranch(wt)}; ${wt.branch} is back at the reviewed change.`;
+          },
         },
         fixReview: {
           capture: () => worktreeTree(wt),

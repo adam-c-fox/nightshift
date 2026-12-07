@@ -30,7 +30,7 @@ An unsupported rejection becomes an unproven risk, shown as "worth a closer look
 
 ## Fixes receive their own review
 
-The fixer addresses confirmed issues. A read-only fix review checks its claims and the diff between snapshots before and after the fix, including affected callers and tests. New candidates go through confirmation and can receive one further fix round with its own review.
+The fixer addresses confirmed issues. A read-only fix review checks its claims and the diff between snapshots before and after the fix, including affected callers and tests. New candidates go through confirmation and can receive one further fix round with its own review. A fix run that does not finish is rolled back: its work is saved on `<branch>-fix-wip` and the ticket branch returns to the reviewed change.
 
 Unresolved major findings require review; unresolved blocker findings prevent publication. Before publication, the runner also checks whether an existing PR has auto-complete enabled. It leaves the work local rather than pushing a change that could merge automatically.
 
