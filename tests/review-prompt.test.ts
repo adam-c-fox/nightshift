@@ -287,3 +287,27 @@ describe("buildPrompt", () => {
     expect(buildPrompt({ ...brief, prComments: false })).not.toContain(prCommentsLine);
   });
 });
+
+describe("threads left for a person", () => {
+  const threads = [
+    { id: 7, verdict: "needs_person" as const, severity: "high" as const, reason: "needs a product call", reply: "r" },
+    { id: 9, verdict: "fixed" as const, severity: "low" as const, reason: "renamed", reply: "r" },
+  ];
+  const line = "Threads: 7 needs_person needs a product call; 9 fixed renamed";
+  const finding: ReviewFinding = { id: "R1", severity: "major", file: "src/a.ts", issue: "i", suggestion: "s" };
+
+  it("reaches the finder and confirm prompts through the report", () => {
+    expect(buildFinderPrompt("bugs", brief, report({ threads }), "origin/main")).toContain(line);
+    expect(buildConfirmPrompt(brief, report({ threads }), "origin/main", { n: 1, candidates: [], groupedWith: {} })).toContain(line);
+  });
+
+  it("reaches the fix and fix review prompts", () => {
+    expect(buildFixPrompt(brief, [finding], threads)).toContain(line);
+    expect(buildFixReviewPrompt(brief, "origin/main", { from: "a", to: "a", files: "" }, [finding], [], [], { threads })).toContain(line);
+  });
+
+  it("is absent when there are no threads", () => {
+    expect(buildFinderPrompt("bugs", brief, report(), "origin/main")).not.toContain("Threads:");
+    expect(buildFixPrompt(brief, [finding])).not.toContain("Threads:");
+  });
+});

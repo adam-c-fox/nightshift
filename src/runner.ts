@@ -425,14 +425,14 @@ async function processTicket(
         ticketText: ticketText(brief),
         fix: async (findings, round) => {
           await waitForSession();
-          return recordRun(roundStage("fix", round), await runFix(wt.wtPath, brief, findings, agentOptions));
+          return recordRun(roundStage("fix", round), await runFix(wt.wtPath, brief, findings, agentOptions, report?.threads));
         },
         fixReview: {
           capture: () => worktreeTree(wt),
           diff: (from, to) => ({ files: treeDiff(wt, from, to, ["--name-status"]), patch: treeDiff(wt, from, to) }),
           run: async (round, scope, findings, resolutions, added) => {
             await waitForSession();
-            return recordRun(roundStage("fix-review", round), await runFixReview(wt.wtPath, brief, wt.baseRef, scope, findings, resolutions, added, agentOptions, { checks }));
+            return recordRun(roundStage("fix-review", round), await runFixReview(wt.wtPath, brief, wt.baseRef, scope, findings, resolutions, added, agentOptions, { checks, threads: report?.threads }));
           },
         },
         saveOutput: (name, raw) => saveLog(`${ticketId}-${name}.txt`, raw),

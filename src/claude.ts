@@ -65,6 +65,10 @@ export function buildPrompt(brief: TicketBrief): string {
   ].join("\n");
 }
 
+function threadsLine(threads: ThreadReport[]): string[] {
+  return threads.length === 0 ? [] : [`Threads: ${threads.map(t => `${t.id} ${t.verdict} ${t.reason}`).join("; ")}`];
+}
+
 function reportSummary(report: AgentReport | undefined): string[] {
   if (!report) return [`(the implementation produced no report)`];
   return [
@@ -74,6 +78,7 @@ function reportSummary(report: AgentReport | undefined): string[] {
     `Files modified: ${report.filesModified.join(", ") || "(none)"}`,
     `Tests: ${report.tests.map(t => `${t.name} [${t.result}]`).join("; ") || "(none)"}`,
     `Notes: ${report.notes || "(none)"}`,
+    ...threadsLine(report.threads),
   ];
 }
 
@@ -118,6 +123,7 @@ function relatedSection(related: RelatedBranch[] | undefined, baseRef: string): 
 export interface ReviewPromptExtras {
   checks?: ClassifiedCheck[];
   related?: RelatedBranch[];
+  threads?: ThreadReport[];
 }
 
 function decisionsSection(report: AgentReport | undefined): string[] {
@@ -203,11 +209,12 @@ export function buildDedupePrompt(candidates: ReviewCandidate[]): string {
   ].join("\n");
 }
 
-export function buildFixPrompt(brief: TicketBrief, findings: ReviewFinding[]): string {
+export function buildFixPrompt(brief: TicketBrief, findings: ReviewFinding[], threads: ThreadReport[] = []): string {
   const listed = findings.map(f =>
     [`- id: ${f.id}`, `  severity: ${f.severity}`, `  file: ${f.file}`, ...(f.evidence ? [`  evidence: ${f.evidence}`] : []), `  issue: ${f.issue}`, `  suggestion: ${f.suggestion}`].join("\n"));
   return [
     ...ticketSection(brief),
+    ...threadsLine(threads),
     `The change for this ticket is already in the worktree. These issues were found in it:`,
     ``,
     ...listed,
@@ -244,6 +251,7 @@ export function buildFixReviewPrompt(
   ];
   return [
     ...ticketSection(brief),
+    ...threadsLine(extras.threads ?? []),
     `**Base ref:** \`${baseRef}\``,
     `Inspect the current change with \`git diff ${baseRef}\` and \`git status --porcelain\` (untracked files are not in the diff; read them directly).`,
     ...checksSection(extras.checks),
@@ -909,9 +917,9 @@ export interface FixRunResult extends ClaudeResult {
 }
 
 export async function runFix(
-  worktreePath: string, brief: TicketBrief, findings: ReviewFinding[], options: RunAgentOptions,
+  worktreePath: string, brief: TicketBrief, findings: ReviewFinding[], options: RunAgentOptions, threads: ThreadReport[] = [],
 ): Promise<FixRunResult> {
-  const prompt = buildFixPrompt(brief, findings);
+  const prompt = buildFixPrompt(brief, findings, threads);
   if (options.instructions === undefined) throw new Error("instructions missing");
   const systemPrompt = [options.instructions, readFileSync(FIX_MD, "utf-8")].join("\n\n---\n\n");
   const run = await execClaude(worktreePath, prompt, systemPrompt, editProfile(options.repo), options);

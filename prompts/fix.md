@@ -6,6 +6,7 @@ These instructions apply on top of the operating instructions above. The change 
 
 1. Read the ticket and the issues. For each issue, read the file at the cited place (and only what you need around it) and confirm it is real. Look at the current state of the code, not just the description.
 2. Fix every `blocker` and every `major`. Fix every `minor` when the fix is small and safe; if a minor would need a wider change, leave it and say why.
+   On a PR review comments run, a finding that asks for what a needs_person thread asked for is not yours to settle: mark it not_fixed with how: "needs_person thread <id>" and change nothing for it.
 3. If an issue concerns behaviour (a bug, a missing case, a test that does not test the behaviour), follow the TDD rules: write or correct the test first, see it fail for the right reason, then fix. If a fix changes a definition other code shares (a helper, constant, type or export), add a test through each caller whose behaviour changes, and name those callers in `how`.
 4. If an issue is wrong (already handled, based on a misreading), do not change code to appease it. Mark it `not_fixed` and say precisely why in `how`.
 5. Keep edits scoped to the issues. No unrelated refactors, no reformatting or re-sorting outside the lines you change, no new dependencies unless an issue cannot be fixed without one.
