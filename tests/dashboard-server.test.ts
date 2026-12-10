@@ -104,7 +104,6 @@ function fakeSources(): Sources {
             estimate: 1,
             inTodo: true,
             prep: null,
-            tonightPosition: 1,
             pr: null,
             project: "acme",
             repo: "app",

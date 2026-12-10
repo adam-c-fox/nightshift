@@ -89,7 +89,6 @@ const cell = (label: string, content: string, cls = "") =>
   `<td data-label="${label}"${cls ? ` class="${cls}"` : ""}>${content}</td>`;
 
 function addCell(row: ClockOffRow, project: string): string {
-  if (row.tonightPosition !== null) return `in queue #${row.tonightPosition}`;
   return `<button type="button" class="btn" data-queue-op="add" data-id="${esc(row.id)}" data-project="${esc(project)}">+ add</button>`;
 }
 

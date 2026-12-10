@@ -44,7 +44,6 @@ export interface ClockOffRow {
   linearState?: string;
   prep: PrepState | null;
   prepRecord?: PrepRecord;
-  tonightPosition: number | null;
   repo?: string;
   pr: PrLookup;
 }
@@ -208,9 +207,7 @@ export function buildEvening(input: EveningInput): EveningView {
     input;
   const queueTickets = queue.ok ? queue.value.tickets : [];
   const todoIssues = todo.ok ? todo.value : [];
-  const queueById = new Map(
-    queueTickets.map((t, i) => [t.id, { ticket: t, position: i + 1 }]),
-  );
+  const queueById = new Map(queueTickets.map((t) => [t.id, t]));
 
   const linearWarnings = new Map<string, ClockOffWarning>();
 
@@ -218,11 +215,9 @@ export function buildEvening(input: EveningInput): EveningView {
     prs.ok ? (prs.value[id] ?? null) : "unknown";
 
   const baseRow = (id: string) => {
-    const queued = queueById.get(id);
     const prepRecord = prep[id];
-    const repo = queued?.ticket.repo ?? prepRecord?.repo;
+    const repo = queueById.get(id)?.repo ?? prepRecord?.repo;
     return {
-      tonightPosition: queued?.position ?? null,
       ...(prepRecord ? { prepRecord } : {}),
       ...(repo ? { repo } : {}),
       pr: lookupPr(id),
@@ -284,7 +279,7 @@ export function buildEvening(input: EveningInput): EveningView {
   const tabs = projects.map((p) => ({
     project: p.name,
     rows: todoIssues
-      .filter((issue) => projectOf(issue) === p.name)
+      .filter((issue) => projectOf(issue) === p.name && !queueById.has(issue.identifier))
       .map((issue) => todoRows.get(issue.identifier)!)
       .sort((a, b) => a.priorityRank - b.priorityRank),
   }));

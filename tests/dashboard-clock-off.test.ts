@@ -183,15 +183,21 @@ describe("buildEvening tabs", () => {
           issue("DEMO-1"),
           issue("BETA-1", { project: "Beta" }),
         ]),
+      }),
+    );
+    expect(tab(view, "acme").map((r) => r.id)).toEqual(["DEMO-1"]);
+    expect(tab(view, "beta").map((r) => r.id)).toEqual(["BETA-1"]);
+  });
+
+  it("leaves a ticket queued for tonight out of its Todo tab", () => {
+    const view = buildEvening(
+      input({
+        todo: ok([issue("DEMO-1"), issue("DEMO-2")]),
         queue: ok({ tickets: [ticket("DEMO-1")] }),
       }),
     );
-    expect(tab(view, "acme").map((r) => [r.id, r.tonightPosition])).toEqual([
-      ["DEMO-1", 1],
-    ]);
-    expect(tab(view, "beta").map((r) => [r.id, r.tonightPosition])).toEqual([
-      ["BETA-1", null],
-    ]);
+    expect(view.queue.map((r) => r.id)).toEqual(["DEMO-1"]);
+    expect(tab(view, "acme").map((r) => r.id)).toEqual(["DEMO-2"]);
   });
 
   it("orders a tab by priority with none last", () => {
@@ -510,10 +516,7 @@ describe("buildEvening when the queue does not parse", () => {
     );
     expect(view.queueError).toBe(error);
     expect(view.queue).toEqual([]);
-    expect(tab(view, "acme").map((r) => [r.id, r.tonightPosition])).toEqual([
-      ["DEMO-2", null],
-      ["DEMO-1", null],
-    ]);
+    expect(tab(view, "acme").map((r) => r.id)).toEqual(["DEMO-2", "DEMO-1"]);
     expect(view.warnings).toEqual([]);
     expect(view.allowance).toEqual({ percent: 15, source: "nightly default" });
   });

@@ -279,7 +279,7 @@ describe("evening", () => {
       },
     });
     expect(view.tabs.map((t) => [t.project, t.rows.map((r) => r.id)])).toEqual([
-      ["acme", ["DEMO-1", "DEMO-2"]],
+      ["acme", ["DEMO-2"]],
       ["example", []],
     ]);
     expect(view.warnings.map((w) => w.code)).toContain("auto_complete");

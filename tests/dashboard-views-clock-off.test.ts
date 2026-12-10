@@ -17,14 +17,13 @@ function row(id: string, extra: Partial<ClockOffRow> = {}): ClockOffRow {
     estimate: 2,
     inTodo: true,
     prep: { state: "fresh", preppedAt: "2026-10-01T10:00:00.000Z" },
-    tonightPosition: null,
     pr: null,
     ...extra,
   };
 }
 
 function queueRow(id: string, position: number, project: string, repos: string[], extra: Partial<QueueRow> = {}): QueueRow {
-  return { ...row(id, { tonightPosition: position }), project, repo: repos[0], repos, position, notes: [], ...extra };
+  return { ...row(id), project, repo: repos[0], repos, position, notes: [], ...extra };
 }
 
 function view(extra: Partial<EveningView> = {}): EveningView {
@@ -45,8 +44,8 @@ function view(extra: Partial<EveningView> = {}): EveningView {
       { project: "beta", openPrs: { ok: true, value: 0 } },
     ],
     tabs: [
-      { project: "acme", rows: [row("DEMO-1", { tonightPosition: 1 }), row("DEMO-2", { prep: { state: "none" } })] },
-      { project: "beta", rows: [row("BETA-1", { tonightPosition: 2 }), row("BETA-2")] },
+      { project: "acme", rows: [row("DEMO-1"), row("DEMO-2", { prep: { state: "none" } })] },
+      { project: "beta", rows: [row("BETA-1"), row("BETA-2")] },
     ],
     warnings: [
       {
@@ -161,10 +160,8 @@ describe("eveningHTML", () => {
     for (const state of ["stale", "none", "inferred"] as const) expect(rows(state)).toContain("data-prep");
   });
 
-  it("shows in queue #N or a + add button in a tab", () => {
-    expect(html).toContain("in queue #1");
+  it("shows a + add button in a tab", () => {
     expect(html).toMatch(/data-queue-op="add" data-id="DEMO-2" data-project="acme">\+ add</);
-    expect(html).not.toMatch(/data-queue-op="add" data-id="DEMO-1"/);
   });
 
   it("renders a prep session button per tab row with escaped JSON", () => {
