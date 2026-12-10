@@ -77,6 +77,7 @@ function setup(options: { live?: boolean; issue?: Issue | null } = {}) {
     saveForNight: vi.fn(async (i: Issue, description: string) => {
       saved.push(description);
       issue = { ...i, description };
+      return description;
     }),
   };
   const sessions = createSessions({
@@ -439,6 +440,14 @@ describe("approve", () => {
     ]);
     expect(t.onSaved).toHaveBeenCalledTimes(1);
     expect(get(t, sid)).toMatchObject({ state: "saved", running: false });
+  });
+
+  it("records the hash of the description the tracker stored, not the submitted text", async () => {
+    const t = setup();
+    const sid = await t.reachReviewing();
+    t.tracker.saveForNight.mockImplementationOnce(async () => "* [ ] normalised");
+    await t.sessions.approve(sid, "- [ ] normalised");
+    expect(t.records[0][1].descHash).toBe(descriptionHash("* [ ] normalised"));
   });
 
   it("refuses with 409 when the ticket changed, returning to reviewing with the submitted text", async () => {

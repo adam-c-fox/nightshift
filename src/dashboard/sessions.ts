@@ -255,12 +255,12 @@ export function createSessions(deps: SessionDeps) {
         throw new SessionError(409, `${ticketId} changed in the tracker since this prep started; cancel this prep and start again to pick up the new description`);
       }
       if (need(sid).state !== "saving") return;
-      await deps.tracker(project).saveForNight(issue, approved!);
+      const stored = await deps.tracker(project).saveForNight(issue, approved!);
       deps.recordPrep(ticketId, {
         project,
         ...(survey ? { repo: survey.repo } : {}),
         preppedAt: deps.now().toISOString(),
-        descHash: descriptionHash(approved!),
+        descHash: descriptionHash(stored),
         outcome: "ready",
       });
       deps.onSaved?.();

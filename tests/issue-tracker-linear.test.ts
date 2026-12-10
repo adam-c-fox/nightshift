@@ -48,7 +48,7 @@ function linearFixture(world: FakeTrackerWorld): TrackerFixture {
       found.description = variables.description;
       found.assignedToMe = variables.assigneeId === "viewer-1";
       found.state = (Object.keys(STATES) as FakeIssueState[]).find(key => `state-${key}` === variables.stateId)!;
-      return respond({ data: { issueUpdate: { success: true } } });
+      return respond({ data: { issueUpdate: { success: true, issue: { description: found.description } } } });
     }
     if (operation === "TodoIssues") {
       const wanted = variables.filter.state.name.eq;
